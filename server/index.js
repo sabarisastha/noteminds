@@ -6,9 +6,8 @@ const { v4: uuidv4 } = require('uuid');
 
 const app = express();
 
-// 1. CRITICAL: Tell Express to trust the Render proxy
-// This allows req.ip and headers to reflect the actual student's IP
-app.set('trust proxy', 1);
+// 1. MANDATORY FOR RENDER: Trust the proxy chain
+app.set('trust proxy', true);
 
 app.use(cors());
 app.use(express.json());
@@ -21,17 +20,17 @@ const io = new Server(server, {
 const rooms = {};
 
 /**
- * Helper: Extracts the real client IP from Render's headers
+ * Helper: Extracts a clean IPv4 or IPv6 address.
+ * It prioritizes the first IP in the X-Forwarded-For list.
  */
 function getClientIp(req) {
-  let ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  let ip = req.headers['x-forwarded-for'] || req.ip || req.socket.remoteAddress;
   
-  // If there's a list (common on Render), the first one is the real user
   if (ip && ip.includes(',')) {
     ip = ip.split(',')[0].trim();
   }
   
-  // Clean up IPv6 prefixing if it exists
+  // Strip the IPv6 prefix (::ffff:) if it exists to get clean IPv4
   if (ip && ip.startsWith('::ffff:')) {
     ip = ip.slice(7);
   }
@@ -39,16 +38,10 @@ function getClientIp(req) {
   return ip;
 }
 
-/**
- * Helper: Generates a 5-digit room code
- */
 function generateCode() {
   return Math.floor(10000 + Math.random() * 90000).toString();
 }
 
-/**
- * Helper: Broadcasts the current user list to everyone in a room
- */
 function broadcastUsers(roomCode) {
   const room = rooms[roomCode];
   if (!room) return;
@@ -59,9 +52,7 @@ function broadcastUsers(roomCode) {
 // --- REST Endpoints ---
 
 app.post('/create-room', (req, res) => {
-  // Use the new helper to get the real student IP
   const clientIp = getClientIp(req);
-  
   const code = generateCode();
   const ownerToken = uuidv4();
   
@@ -70,24 +61,31 @@ app.post('/create-room', (req, res) => {
     roomName: req.body.roomName || `Lab Room ${code}`,
     content: '',
     createdAt: Date.now(),
-    discovery: req.body.discovery || 'hidden',
+    discovery: req.body.discovery || 'hidden', // Ensure frontend sends 'visible'
     security: req.body.security || 'open',
     passcode: req.body.passcode || null,
-    ipAddress: clientIp, // Store clean IP
+    ipAddress: clientIp, 
     ownerToken,
     ownerSocketId: null,
     users: {} 
   };
   
+  console.log(`[ROOM CREATED] Code: ${code} | IP: ${clientIp} | Discovery: ${rooms[code].discovery}`);
   res.json({ code, ownerToken });
 });
 
 app.get('/nearby-rooms', (req, res) => {
-  // Use the new helper to match the student's current IP
   const clientIp = getClientIp(req);
   
+  // DEBUG LOG: Use this in Render Dashboard -> Logs to see if IPs match
+  console.log(`[NEARBY SCAN] Requesting IP: ${clientIp}`);
+
   const list = Object.values(rooms)
-    .filter(r => r.discovery === 'visible' && r.ipAddress === clientIp)
+    .filter(r => {
+      const isVisible = r.discovery === 'visible';
+      const ipMatches = r.ipAddress === clientIp;
+      return isVisible && ipMatches;
+    })
     .map(r => ({ code: r.code, roomName: r.roomName, createdAt: r.createdAt }));
     
   res.json(list);
@@ -117,7 +115,6 @@ app.put('/room/:code', (req, res) => {
 // --- Socket.io Real-Time Logic ---
 
 io.on('connection', (socket) => {
-
   function addUser(roomCode, name, isOwner) {
     const room = rooms[roomCode];
     if (!room) return;
@@ -161,7 +158,6 @@ io.on('connection', (socket) => {
       if (room.ownerSocketId) {
         socket._pendingName = guestName || 'Anonymous';
         socket._pendingRoom = roomCode;
-        
         io.to(room.ownerSocketId).emit('join-request', {
           guestId: socket.id,
           guestName: socket._pendingName
@@ -180,7 +176,6 @@ io.on('connection', (socket) => {
   socket.on('approve-guest', ({ roomCode, guestId }) => {
     const room = rooms[roomCode];
     if (!room || room.ownerSocketId !== socket.id) return;
-
     const guestSocket = io.sockets.sockets.get(guestId);
     if (guestSocket) {
       guestSocket.join(roomCode);
@@ -223,9 +218,6 @@ io.on('connection', (socket) => {
   });
 });
 
-/**
- * Memory Management: Auto-expire rooms after 6 hours
- */
 setInterval(() => {
   const now = Date.now();
   for (const code in rooms) {

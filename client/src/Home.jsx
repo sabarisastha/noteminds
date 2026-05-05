@@ -1,9 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-const API_BASE = window.location.hostname === "localhost" 
-  ? "http://localhost:5000" 
-  : "https://noteminds-c9dk.onrender.com";
+const API_BASE = "https://noteminds-c9dk.onrender.com";
 //const API_BASE = "https://4z610b36-5000.inc1.devtunnels.ms";
 // Use an environment variable, or fallback to localhost for dev
 

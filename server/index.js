@@ -5,6 +5,11 @@ const { Server } = require('socket.io');
 const { v4: uuidv4 } = require('uuid');
 
 const app = express();
+
+// 1. CRITICAL: Tell Express to trust the Render proxy
+// This allows req.ip and headers to reflect the actual student's IP
+app.set('trust proxy', 1);
+
 app.use(cors());
 app.use(express.json());
 
@@ -14,6 +19,25 @@ const io = new Server(server, {
 });
 
 const rooms = {};
+
+/**
+ * Helper: Extracts the real client IP from Render's headers
+ */
+function getClientIp(req) {
+  let ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  
+  // If there's a list (common on Render), the first one is the real user
+  if (ip && ip.includes(',')) {
+    ip = ip.split(',')[0].trim();
+  }
+  
+  // Clean up IPv6 prefixing if it exists
+  if (ip && ip.startsWith('::ffff:')) {
+    ip = ip.slice(7);
+  }
+  
+  return ip;
+}
 
 /**
  * Helper: Generates a 5-digit room code
@@ -35,8 +59,8 @@ function broadcastUsers(roomCode) {
 // --- REST Endpoints ---
 
 app.post('/create-room', (req, res) => {
-  // Capture client IP to keep "Nearby" discovery local to the same network
-  const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  // Use the new helper to get the real student IP
+  const clientIp = getClientIp(req);
   
   const code = generateCode();
   const ownerToken = uuidv4();
@@ -49,18 +73,18 @@ app.post('/create-room', (req, res) => {
     discovery: req.body.discovery || 'hidden',
     security: req.body.security || 'open',
     passcode: req.body.passcode || null,
-    ipAddress: clientIp, // Store IP for local discovery
+    ipAddress: clientIp, // Store clean IP
     ownerToken,
     ownerSocketId: null,
-    users: {} // Map: socketId -> { name, isOwner }
+    users: {} 
   };
   
   res.json({ code, ownerToken });
 });
 
 app.get('/nearby-rooms', (req, res) => {
-  // Only show rooms created on the same Public/Local IP
-  const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  // Use the new helper to match the student's current IP
+  const clientIp = getClientIp(req);
   
   const list = Object.values(rooms)
     .filter(r => r.discovery === 'visible' && r.ipAddress === clientIp)
@@ -94,14 +118,10 @@ app.put('/room/:code', (req, res) => {
 
 io.on('connection', (socket) => {
 
-  /**
-   * Helper: Adds user to the list and cleans up duplicates from refreshes
-   */
   function addUser(roomCode, name, isOwner) {
     const room = rooms[roomCode];
     if (!room) return;
 
-    // Cleanup: Remove any existing entry with the same name to prevent duplicates on refresh
     Object.keys(room.users).forEach(sid => {
       if (room.users[sid].name === name) delete room.users[sid];
     });
@@ -114,17 +134,15 @@ io.on('connection', (socket) => {
     const room = rooms[roomCode];
     if (!room) return socket.emit('join-error', 'Room does not exist');
 
-    // 1. Owner bypass (VIP Entry)
     if (ownerToken && ownerToken === room.ownerToken) {
       room.ownerSocketId = socket.id;
       socket.join(roomCode);
-      socket.emit('receive-changes', room.content); // Sync existing notes immediately
+      socket.emit('receive-changes', room.content); 
       socket.emit('join-success', { isOwner: true, roomName: room.roomName });
       addUser(roomCode, 'Owner', true);
       return;
     }
 
-    // 2. Passcode Entry
     if (room.security === 'passcode') {
       const input  = String(passcode  || '').trim();
       const actual = String(room.passcode || '').trim();
@@ -139,10 +157,8 @@ io.on('connection', (socket) => {
       return;
     }
 
-    // 3. Request Mode (Handshake)
     if (room.security === 'request') {
       if (room.ownerSocketId) {
-        // Store temporary data on the socket object
         socket._pendingName = guestName || 'Anonymous';
         socket._pendingRoom = roomCode;
         
@@ -155,7 +171,6 @@ io.on('connection', (socket) => {
       return socket.emit('join-error', 'Owner is not in the room.');
     }
 
-    // 4. Open Entry
     socket.join(roomCode);
     socket.emit('receive-changes', room.content);
     socket.emit('join-success', { isOwner: false, roomName: room.roomName });

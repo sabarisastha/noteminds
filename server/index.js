@@ -6,7 +6,7 @@ const { v4: uuidv4 } = require('uuid');
 
 const app = express();
 
-// 1. MANDATORY FOR RENDER: Trust the proxy chain
+// 1. CRITICAL: Trust the Render proxy to get real student IPs
 app.set('trust proxy', true);
 
 app.use(cors());
@@ -20,8 +20,7 @@ const io = new Server(server, {
 const rooms = {};
 
 /**
- * Helper: Extracts a clean IPv4 or IPv6 address.
- * It prioritizes the first IP in the X-Forwarded-For list.
+ * Helper: Extracts a clean IP address from Render headers.
  */
 function getClientIp(req) {
   let ip = req.headers['x-forwarded-for'] || req.ip || req.socket.remoteAddress;
@@ -30,13 +29,21 @@ function getClientIp(req) {
     ip = ip.split(',')[0].trim();
   }
   
-  // Strip the IPv6 prefix (::ffff:) if it exists to get clean IPv4
   if (ip && ip.startsWith('::ffff:')) {
     ip = ip.slice(7);
   }
   
   return ip;
 }
+
+/**
+ * Helper: Gets the network prefix (e.g., "157.51") for campus grouping.
+ */
+const getPrefix = (ip) => {
+  if (!ip || typeof ip !== 'string') return 'unknown';
+  // Splits "157.51.19.177" into ["157", "51"] and joins them back.
+  return ip.split('.').slice(0, 2).join('.');
+};
 
 function generateCode() {
   return Math.floor(10000 + Math.random() * 90000).toString();
@@ -61,7 +68,7 @@ app.post('/create-room', (req, res) => {
     roomName: req.body.roomName || `Lab Room ${code}`,
     content: '',
     createdAt: Date.now(),
-    discovery: req.body.discovery || 'hidden', // Ensure frontend sends 'visible'
+    discovery: req.body.discovery || 'hidden',
     security: req.body.security || 'open',
     passcode: req.body.passcode || null,
     ipAddress: clientIp, 
@@ -70,23 +77,28 @@ app.post('/create-room', (req, res) => {
     users: {} 
   };
   
-  console.log(`[ROOM CREATED] Code: ${code} | IP: ${clientIp} | Discovery: ${rooms[code].discovery}`);
+  console.log(`[ROOM CREATED] Code: ${code} | IP: ${clientIp} | Prefix: ${getPrefix(clientIp)}`);
   res.json({ code, ownerToken });
 });
 
 app.get('/nearby-rooms', (req, res) => {
   const clientIp = getClientIp(req);
+  const clientPrefix = getPrefix(clientIp);
   
-  // DEBUG LOG: Use this in Render Dashboard -> Logs to see if IPs match
-  console.log(`[NEARBY SCAN] Requesting IP: ${clientIp}`);
+  console.log(`[NEARBY SCAN] Request from: ${clientIp} | Matching Prefix: ${clientPrefix}`);
 
   const list = Object.values(rooms)
     .filter(r => {
       const isVisible = r.discovery === 'visible';
-      const ipMatches = r.ipAddress === clientIp;
+      // Match by the first two segments of the IP address
+      const ipMatches = getPrefix(r.ipAddress) === clientPrefix;
       return isVisible && ipMatches;
     })
-    .map(r => ({ code: r.code, roomName: r.roomName, createdAt: r.createdAt }));
+    .map(r => ({ 
+      code: r.code, 
+      roomName: r.roomName, 
+      createdAt: r.createdAt 
+    }));
     
   res.json(list);
 });
@@ -218,6 +230,7 @@ io.on('connection', (socket) => {
   });
 });
 
+// Auto-expire rooms after 6 hours to save memory
 setInterval(() => {
   const now = Date.now();
   for (const code in rooms) {

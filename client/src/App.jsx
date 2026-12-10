@@ -1,7 +1,9 @@
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-import Home from './Home';
-import Room from './Room';
-import './App.css'; // We'll add some dark mode lab styling here
+import Home from './pages/Home';
+import Room from './pages/Room';
+import './styles/global.css';
+import './styles/home.css';
+import './styles/room.css';
 
 function App() {
   return (

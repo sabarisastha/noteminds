@@ -304,7 +304,7 @@ No login. No friction. Just open, type, share.
 
 B.Tech IT · National Engineering College, Tuticorin
 
-Aspiring Full Stack Developer → AI/ML 
+Aspiring Software Development Engineer → AI/ML 
 
 ---
 

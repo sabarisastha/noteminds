@@ -95,17 +95,42 @@ NOTE MINDS/
 ├── client/                         # React frontend (Vite)
 │   ├── src/
 │   │   ├── main.jsx                # React entry point
-│   │   ├── App.jsx                 # Router setup
-│   │   ├── Home.jsx                # Home screen + Create/Join modals + Help
-│   │   ├── Room.jsx                # Room workspace + editor + socket logic
-│   │   ├── App.css                 # All styles (dark theme, components)
-│   │   └── index.css               # Global resets
+│   │   ├── App.jsx                 # Router setup & CSS imports
+│   │   ├── config.js               # Backend API_BASE URL
+│   │   ├── index.css               # Global base entry
+│   │   ├── pages/
+│   │   │   ├── Home.jsx            # Home screen + nearby rooms list
+│   │   │   └── Room.jsx            # Room workspace + socket lifecycle
+│   │   ├── components/
+│   │   │   ├── home/
+│   │   │   │   ├── CreateRoomModal.jsx # Room setup & privacy modal
+│   │   │   │   ├── HelpModal.jsx       # Interactive walkthrough modal
+│   │   │   │   └── NameModal.jsx       # Guest name modal for nearby rooms
+│   │   │   └── room/
+│   │   │       ├── JoinRequestsBar.jsx # Owner join-approval bar
+│   │   │       ├── NoteEditor.jsx      # Block editor + floating copy button
+│   │   │       ├── QRModal.jsx         # Room QR code modal
+│   │   │       ├── RoomFooter.jsx      # Active users & room meta bar
+│   │   │       ├── RoomHeader.jsx      # Top bar actions & status pill
+│   │   │       └── SecurityScreens.jsx # Passcode / waiting / rejected views
+│   │   ├── utils/
+│   │   │   └── roomUtils.js        # Block serialization, base64 & .doc export
+│   │   └── styles/
+│   │       ├── global.css          # Theme variables, resets & shared UI
+│   │       ├── home.css            # Home screen & modals styling
+│   │       └── room.css            # Room editor, header & QR styling
 │   ├── public/
 │   ├── index.html
 │   └── package.json
 │
 ├── server/
-│   ├── index.js                    # Express + Socket.io server
+│   ├── index.js                    # Express + Socket.io bootstrap & proxy trust
+│   ├── routes/
+│   │   └── roomRoutes.js           # REST API routes & IP/prefix discovery
+│   ├── sockets/
+│   │   └── roomSocket.js           # Real-time Socket.io room handlers
+│   ├── store/
+│   │   └── rooms.js                # In-memory rooms store & 6-hour cleanup
 │   └── package.json
 │
 └── README.md
